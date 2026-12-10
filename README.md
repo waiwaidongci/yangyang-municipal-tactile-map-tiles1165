@@ -9,6 +9,7 @@ python3 --version
 python3 -m unittest
 python3 -m service actions
 python3 -m service --db state/demo.sqlite3 demo
+python3 -m service --db state/box-demo.sqlite3 demo --scenario fixtures/box-demo.json
 python3 -m service --db state/demo.sqlite3 audit
 python3 -m service --db state/demo.sqlite3 snapshot state/demo-backup.sqlite3
 python3 -m service inspect-snapshot state/demo-backup.sqlite3
@@ -46,11 +47,15 @@ service/             业务服务包
     dispatches.py      Create recommendations against a precise evidence revision and release only current clean plans.
     inventory.py       Compile source rows into immutable releases and activate them conditionally.
     observations.py    Ingest ordered, immutable snapshots of measurements made during one operation.
-    tile_layout.py     Place scale-consistent tactile map tiles with complementary seams and traceable lots.
+    tile_layout.py     Place scale-consistent tactile map tiles with complementary seams and traceable lots; aggregate every slip of a tile.
+    release_model.py   Exact Fraction simplex for the tight robust release floor and its witness distributions.
+    spare_box.py       Release-range sheets, spare-box enumeration, target reconciliation, orders and lead seals.
+    box_plan.py / boxing.py / box_order.py / release_probability.py / warehouse_ranges.py / scale_readback.py
+                       Compatibility import paths re-exporting the spare-box and scale-readback API.
     workflow.py        Connect measured operation evidence to incident reports and live decisions.
-tests/               领域规则、持久化、HTTP 与 CLI 的回归测试
-fixtures/            演示步骤及可复用业务示例输入
-docs/                API、运维与业务操作步骤
+tests/               领域规则、持久化、HTTP 与 CLI 的回归测试（含 test_scale_slips.py、test_spare_box.py 与 box_support.py）
+fixtures/            演示步骤及可复用业务示例输入（demo.json 既有流程，box-demo.json 备片箱全流程）
+docs/                API、运维与业务操作步骤（SPARE_BOX.md 为检尺回读与备片箱契约）
 examples/            可执行的 HTTP 请求样例
 Dockerfile           Python 3.11.2 slim 镜像构建
 compose.yaml         本机 API 服务、健康检查和 SQLite 命名卷
@@ -62,5 +67,6 @@ Makefile             test、demo 和 run 快捷命令
 ## 操作资料
 
 - [HTTP 接口](docs/API.md)与[HTTP 示例请求](examples/actions.http)
+- [备片箱、检尺回读与铅封续配](docs/SPARE_BOX.md)
 - [端到端演示](docs/SCENARIO.md)
 - [备份与恢复](docs/OPERATIONS.md)

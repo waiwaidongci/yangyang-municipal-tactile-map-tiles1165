@@ -1,0 +1,221 @@
+[
+  {
+    "action": "stage-tactile-map-stock",
+    "data": {
+      "feed": "plaza-box-sheet",
+      "rows": [
+        {
+          "id": "entry-square",
+          "kind": "entry",
+          "lot": "lot-square",
+          "scale": 250,
+          "material": "resin",
+          "ports": {"north": "wall", "east": "ridge", "south": "wall", "west": "wall"},
+          "wear": 1,
+          "weight": 2
+        },
+        {
+          "id": "walk-main",
+          "kind": "walkway",
+          "lot": "lot-walk",
+          "scale": 250,
+          "material": "resin",
+          "ports": {"north": "wall", "east": "wall", "south": "wall", "west": "ridge"},
+          "wear": 1,
+          "weight": 1
+        },
+        {
+          "id": "entry-light-a",
+          "kind": "entry",
+          "lot": "lot-la",
+          "scale": 250,
+          "material": "resin",
+          "ports": {"north": "wall", "east": "ridge", "south": "wall", "west": "wall"},
+          "wear": 1,
+          "weight": 1
+        },
+        {
+          "id": "entry-light-b",
+          "kind": "entry",
+          "lot": "lot-lb",
+          "scale": 250,
+          "material": "resin",
+          "ports": {"north": "wall", "east": "ridge", "south": "wall", "west": "wall"},
+          "wear": 1,
+          "weight": 1
+        },
+        {
+          "id": "entry-heavy",
+          "kind": "entry",
+          "lot": "lot-heavy",
+          "scale": 250,
+          "material": "resin",
+          "ports": {"north": "wall", "east": "ridge", "south": "wall", "west": "wall"},
+          "wear": 1,
+          "weight": 4
+        }
+      ]
+    },
+    "expect": {"accepted": 5}
+  },
+  {
+    "action": "publish-tactile-map-stock",
+    "data": {"feed": "plaza-box-sheet", "expected_version": 0, "reason": "广场出车备片"},
+    "expect": {"version": 1}
+  },
+  {
+    "action": "measure-tile-inspections",
+    "data": {
+      "stream": "plaza-trip",
+      "inventory_version": 1,
+      "revision": 1,
+      "observed_at": 1796846400,
+      "measurements": [
+        {"event": "slip-square-1", "ticket": "JC-001", "kind": "tile", "tile": "entry-square",
+         "available": true, "measured_scale": 250, "measured_material": "resin",
+         "inspector": "zhou"},
+        {"event": "slip-square-2", "ticket": "JC-002", "kind": "tile", "tile": "entry-square",
+         "available": true, "measured_scale": 270, "measured_material": "resin",
+         "inspector": "li"},
+        {"event": "scan-walk-main", "kind": "tile", "tile": "walk-main", "available": true,
+         "measured_scale": 250, "measured_material": "resin"},
+        {"event": "scan-entry-light-a", "kind": "tile", "tile": "entry-light-a", "available": true,
+         "measured_scale": 250, "measured_material": "resin"},
+        {"event": "scan-entry-light-b", "kind": "tile", "tile": "entry-light-b", "available": true,
+         "measured_scale": 250, "measured_material": "resin"},
+        {"event": "scan-entry-heavy", "kind": "tile", "tile": "entry-heavy", "available": true,
+         "measured_scale": 250, "measured_material": "resin"}
+      ]
+    },
+    "expect": {"revision": 1, "incident_count": 1}
+  },
+  {
+    "action": "publish-release-ranges",
+    "data": {
+      "scope": "plaza",
+      "revision": 1,
+      "at": 1796846500,
+      "batches": [
+        {"lot": "lot-walk", "low": 1, "high": 1},
+        {"lot": "lot-square", "low": 1, "high": 1},
+        {"lot": "lot-la", "low": 0.5, "high": 0.5},
+        {"lot": "lot-lb", "low": 0.5, "high": 0.5},
+        {"lot": "lot-heavy", "low": 1, "high": 1}
+      ],
+      "joint_ranges": [
+        {"id": "light-pair", "lots": ["lot-la", "lot-lb"], "low": 0.5, "high": 0.5}
+      ]
+    },
+    "expect": {"revision": 1, "batch_count": 5, "joint_count": 1}
+  },
+  {
+    "action": "recall-tactile-map-layout",
+    "data": {
+      "request_id": "box-plan-1",
+      "stream": "plaza-trip",
+      "cells": [
+        {"cell": "entrance", "x": 1, "y": 1, "kind": "entry", "fixed_ports": {"west": "wall"}},
+        {"cell": "walk", "x": 2, "y": 1, "kind": "walkway", "fixed_ports": {"east": "wall"}}
+      ],
+      "scale": 250,
+      "material": "resin"
+    },
+    "expect": {"status": "invariant_hold", "revision": 1}
+  },
+  {
+    "action": "scale-readback",
+    "data": {"stream": "plaza-trip", "tile": "entry-square"},
+    "expect": {"max_deviation": 20, "status": "review", "tile": "entry-square"}
+  },
+  {
+    "action": "issue-spare-box-order",
+    "data": {
+      "box_id": "BOX-DEMO-1",
+      "request_id": "box-order-1",
+      "recommendation_id": "box-plan-1",
+      "scope": "plaza",
+      "weight_limit": 2,
+      "driver_weight": 2,
+      "target_cheng": 10
+    },
+    "expect": {"box_id": "BOX-DEMO-1", "status": "signed", "order_revision": 1,
+               "review_tiles": ["entry-square"]}
+  },
+  {
+    "action": "inspect-box-guarantee",
+    "data": {"box_id": "BOX-DEMO-1"},
+    "expect": {"box_id": "BOX-DEMO-1"}
+  },
+  {
+    "action": "seal-box-tile",
+    "data": {"seal_id": "SEAL-DEMO-1", "box_id": "BOX-DEMO-1",
+             "tile": "entry-light-a", "at": 1796846600},
+    "expect": {"seal_id": "SEAL-DEMO-1", "tile_id": "entry-light-a", "weight": 1,
+               "guaranteed_cheng": 5, "floor_exact": "1/2", "ranges_revision": 1}
+  },
+  {
+    "action": "read-seal-tag",
+    "data": {"seal_id": "SEAL-DEMO-1"},
+    "expect": {"seal_id": "SEAL-DEMO-1", "tile_id": "entry-light-a", "weight": 1,
+               "guaranteed_cheng": 5}
+  },
+  {
+    "action": "publish-release-ranges",
+    "data": {
+      "scope": "plaza",
+      "revision": 2,
+      "at": 1796846800,
+      "batches": [
+        {"lot": "lot-walk", "low": 1, "high": 1},
+        {"lot": "lot-square", "low": 1, "high": 1},
+        {"lot": "lot-la", "low": 0, "high": 0, "embargo": true},
+        {"lot": "lot-lb", "low": 0, "high": 0, "embargo": true},
+        {"lot": "lot-heavy", "low": 1, "high": 1}
+      ],
+      "joint_ranges": [
+        {"id": "light-pair", "lots": ["lot-la", "lot-lb"], "low": 0, "high": 0}
+      ]
+    },
+    "expect": {"revision": 2}
+  },
+  {
+    "action": "reconfigure-spare-box",
+    "data": {"box_id": "BOX-DEMO-1", "request_id": "reconf-demo-1",
+             "weight_limit": 6, "target_cheng": 10, "at": 1796846900},
+    "expect": {"status": "reconfigured", "order_revision": 2, "reconfigure_revision": 2}
+  },
+  {
+    "action": "read-seal-tag",
+    "data": {"seal_id": "SEAL-DEMO-1"},
+    "expect": {"seal_id": "SEAL-DEMO-1", "guaranteed_cheng": 5, "floor_exact": "1/2",
+               "ranges_revision": 1}
+  },
+  {
+    "action": "publish-release-ranges",
+    "data": {
+      "scope": "bad",
+      "revision": 1,
+      "at": 1796846700,
+      "batches": [
+        {"lot": "x", "low": 0.9, "high": 1.0},
+        {"lot": "y", "low": 0.9, "high": 1.0}
+      ],
+      "joint_ranges": [{"lots": ["x", "y"], "low": 0.0, "high": 0.1}]
+    },
+    "expect": {"revision": 1}
+  },
+  {
+    "action": "plan-spare-box",
+    "data": {
+      "scope": "bad",
+      "stream": "plaza-trip",
+      "cells": [
+        {"cell": "entrance", "x": 1, "y": 1, "kind": "entry", "fixed_ports": {"west": "wall"}},
+        {"cell": "walk", "x": 2, "y": 1, "kind": "walkway", "fixed_ports": {"east": "wall"}}
+      ],
+      "scale": 250,
+      "material": "resin"
+    },
+    "expect": {"status": "suspended", "hold_reason": "warehouse_ranges_conflict"}
+  }
+]

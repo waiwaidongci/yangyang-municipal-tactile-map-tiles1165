@@ -1,4 +1,5 @@
 """Place scale-consistent tactile map tiles with complementary seams and traceable lots."""
+from ..errors import ServiceError
 from . import diagnostics as diag, inventory as fields
 
 REQUIRED = ("scale", "cells", "material")
@@ -6,6 +7,27 @@ OPTIONAL = ("limit",)
 SIDES = ("north", "east", "south", "west")
 NEIGHBORS = ((0, -1), (1, 0), (0, 1), (-1, 0))
 ASSET = ("id", "kind", "lot", "scale", "material", "ports", "wear")
+WEIGHT_MAX = 10000
+
+TICKET_ALIASES = ("ticket", "ticket_no", "ticket_number", "slip_no", "slip_number", "bill_no")
+INSPECTOR_ALIASES = ("inspector", "inspector_id", "checked_by", "operator_name")
+
+
+def weight_value(value, name="weight"):
+    """Normalise a per-tile shipping weight to a JSON-safe non-negative number of kg."""
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a non-negative number of kilograms")
+    if isinstance(value, int):
+        weight = value
+    elif isinstance(value, float) and value.is_finite():
+        if not 0 <= value <= WEIGHT_MAX:
+            raise ValueError(f"{name} must be between 0 and {WEIGHT_MAX} kilograms")
+        return int(value) if value.is_integer() else round(value, 6)
+    else:
+        raise ValueError(f"{name} must be a non-negative number of kilograms")
+    if not 0 <= weight <= WEIGHT_MAX:
+        raise ValueError(f"{name} must be between 0 and {WEIGHT_MAX} kilograms")
+    return weight
 
 
 def ports(value):
@@ -14,57 +36,198 @@ def ports(value):
 
 
 def asset(data):
-    fields.fields(data, ASSET)
+    fields.fields(data, ASSET, ("weight",))
     kind = data["kind"]
     if kind not in ("crossing", "walkway", "entry", "boundary", "plaza"):
         raise ValueError("Unsupported tactile map symbol")
+    weight = weight_value(data["weight"]) if "weight" in data else 1
     return {key: fields.token(data[key], key).lower() if key in ("lot", "material") else fields.token(data[key], key)
             for key in ("id", "lot", "material")} | {
         "kind": kind, "scale": fields.number(data["scale"], "scale", 50, 2000), "ports": list(ports(data["ports"])),
-        "wear": fields.number(data["wear"], "wear", 0, 10)}
+        "wear": fields.number(data["wear"], "wear", 0, 10), "weight": weight}
 
 
 def measurement(data):
-    fields.fields(data, ("event", "kind"), ("tile", "lot", "embargo", "available", "measured_scale", "measured_material"))
-    event = fields.token(data["event"], "event")
-    if data["kind"] == "lot":
-        fields.fields(data, ("event", "kind", "lot", "embargo"))
-        return {"event": event, "kind": "lot", "lot": fields.token(data["lot"], "lot").lower(),
-                "embargo": fields.boolean(data["embargo"], "embargo")}
-    fields.fields(data, ("event", "kind", "tile", "available", "measured_scale", "measured_material"))
-    if data["kind"] != "tile":
-        raise ValueError("Observation must be a tile check or a lot restriction")
-    return {"event": event, "kind": "tile", "tile": fields.token(data["tile"], "tile"),
-            "available": fields.boolean(data["available"], "available"),
-            "measured_scale": fields.number(data["measured_scale"], "measured_scale", 50, 2000),
-            "measured_material": fields.token(data["measured_material"], "measured_material").lower()}
+    if not isinstance(data, dict):
+        raise ValueError("Measurement record must be an object")
+    row = dict(data)
+    ticket_value = next((row[name] for name in TICKET_ALIASES
+                         if name in row and row[name] is not None), None)
+    inspector_value = next((row[name] for name in INSPECTOR_ALIASES
+                            if name in row and row[name] is not None), None)
+    for alias in TICKET_ALIASES[1:]:
+        row.pop(alias, None)
+    for alias in INSPECTOR_ALIASES[1:]:
+        row.pop(alias, None)
+    if ticket_value is not None:
+        row["ticket"] = ticket_value
+    if inspector_value is not None:
+        row["inspector"] = inspector_value
+    fields.fields(row, ("event", "kind"),
+                  ("tile", "lot", "embargo", "available", "measured_scale", "measured_material",
+                   "ticket", "inspector"))
+    event = fields.token(row["event"], "event")
+    if row["kind"] == "lot":
+        fields.fields(row, ("event", "kind", "lot", "embargo"))
+        return {"event": event, "kind": "lot", "lot": fields.token(row["lot"], "lot").lower(),
+                "embargo": fields.boolean(row["embargo"], "embargo")}
+    fields.fields(row, ("event", "kind", "tile", "available", "measured_scale", "measured_material"),
+                  ("ticket", "inspector"))
+    result = {"event": event, "kind": "tile", "tile": fields.token(row["tile"], "tile"),
+              "available": fields.boolean(row["available"], "available"),
+              "measured_scale": fields.number(row["measured_scale"], "measured_scale", 50, 2000),
+              "measured_material": fields.token(row["measured_material"], "measured_material").lower(),
+              # The slip (ticket) number is evidence tracing one reading; it
+              # never participates in grouping the readings of one tile.
+              "ticket": fields.token(row["ticket"], "ticket") if "ticket" in row else event}
+    if "inspector" in row:
+        result["inspector"] = fields.token(row["inspector"], "inspector")
+    return result
+
+
+def max_scale_deviation(catalog, rows, tile=None):
+    """Convenience readback: largest scale residual across a tile's slips."""
+    summary = scale_summary(catalog, rows)
+    if tile is not None:
+        item = summary.get(tile)
+        if item is None:
+            raise KeyError(tile)
+        return item["max_deviation"] or 0
+    return max((item["max_deviation"] or 0 for item in summary.values()), default=0)
+
+
+def scale_summary(catalog, rows):
+    """Aggregate every inspection slip of each physical tile.
+
+    Both readings of the same tile count toward its maximum scale deviation.
+    Grouping is keyed by the tile identifier only; changing a slip's ticket
+    number (or the order of records) leaves the result unchanged.
+    """
+    grouped = {}
+    order = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("kind") != "tile":
+            continue
+        tile_id = row["tile"]
+        if tile_id not in grouped:
+            grouped[tile_id] = {"tile": tile_id, "declared": None, "readings": []}
+            order.append(tile_id)
+        source = catalog.get(tile_id) if catalog else None
+        declared = source["scale"] if source is not None else None
+        measured = row["measured_scale"]
+        deviation = abs(declared - measured) if declared is not None else None
+        grouped[tile_id]["declared"] = declared
+        reading = {"event": row["event"], "ticket": row.get("ticket", row["event"]),
+                   "measured_scale": measured, "deviation": deviation}
+        if row.get("inspector") is not None:
+            reading["inspector"] = row["inspector"]
+        grouped[tile_id]["readings"].append(reading)
+    summary = {}
+    for tile_id in order:
+        item = grouped[tile_id]
+        deviations = [reading["deviation"] for reading in item["readings"]
+                      if reading["deviation"] is not None]
+        max_deviation = max(deviations) if deviations else None
+        item["max_deviation"] = max_deviation
+        if item["declared"] is None:
+            item["status"] = "unknown_tile"
+        elif max_deviation and max_deviation > 0:
+            item["status"] = "review"
+        else:
+            item["status"] = "qualified"
+        summary[tile_id] = item
+    return summary
 
 
 def analyze(catalog, rows):
     blocked = {row["lot"] for row in rows if row["kind"] == "lot" and row["embargo"]}
-    findings, seen = [], set()
+    summary = scale_summary(catalog, rows)
+    material_readings = {}
+    unknown_events = {}
+    embargo_events = {}
     for row in rows:
         event = row["event"]
-        subject = row.get("tile", row.get("lot"))
-        key = row["kind"], subject
-        if key in seen:
-            findings.append(diag.finding("duplicate_inspection", event, 1, {"subject": subject}))
-            continue
-        seen.add(key)
         if row["kind"] == "lot":
             continue
+        subject = row["tile"]
         source = catalog.get(subject)
         if source is None:
-            findings.append(diag.finding("unknown_tile", event, 1, {"tile": subject}))
+            unknown_events.setdefault(subject, []).append(event)
             continue
-        difference = abs(source["scale"] - row["measured_scale"])
-        if difference:
-            findings.append(diag.finding("scale_reconciliation", event, difference, {"declared": source["scale"], "measured": row["measured_scale"]}))
         if source["material"] != row["measured_material"]:
-            findings.append(diag.finding("material_reconciliation", event, 1, {"lot": source["lot"], "measured": row["measured_material"]}))
+            material_readings.setdefault(subject, []).append(
+                {"event": event, "ticket": row.get("ticket", event),
+                 "measured_material": row["measured_material"]})
         if row["available"] and source["lot"] in blocked:
-            findings.append(diag.finding("embargo_stock_listed", event, 1, {"lot": source["lot"], "tile": subject}))
+            embargo_events.setdefault(subject, []).append(event)
+    findings = []
+    for tile_id in summary:
+        source = catalog.get(tile_id)
+        if source is None:
+            findings.append(diag.finding("unknown_tile", tile_id, 1,
+                                         {"tile": tile_id, "events": unknown_events.get(tile_id, [])}))
+            continue
+        item = summary[tile_id]
+        if item["max_deviation"]:
+            findings.append(diag.finding("scale_reconciliation", tile_id, int(item["max_deviation"]), {
+                "declared": source["scale"],
+                "max_deviation": item["max_deviation"],
+                "readings": item["readings"],
+            }))
+        if tile_id in material_readings:
+            findings.append(diag.finding("material_reconciliation", tile_id, 1, {
+                "lot": source["lot"],
+                "declared_material": source["material"],
+                "readings": material_readings[tile_id],
+            }))
+        if tile_id in embargo_events:
+            findings.append(diag.finding("embargo_stock_listed", tile_id, 1, {
+                "lot": source["lot"], "tile": tile_id, "events": embargo_events[tile_id]}))
     return findings
+
+
+def scale_readback(db, data):
+    """Fast read-only 检尺回读: per-tile max deviation across all its slips."""
+    from . import observations
+
+    def pick(names, default=None):
+        for name in names:
+            if name in data and data[name] is not None:
+                return data[name]
+        return default
+
+    stream = fields.token(pick(("stream", "stream_id"), ), "stream")
+    revision = pick(("revision", "rev"))
+    if revision is not None:
+        revision = fields.number(revision, "revision", 1, 2 ** 62)
+    tile_filter = pick(("tile", "tile_id", "subject"))
+    frame = observations.load(db, stream, revision)
+    if frame is None:
+        raise ServiceError(404, "frame_unknown",
+                            f"No measurement frame {stream}" + (f" revision {revision}" if revision else ""))
+    catalog = observations.known_inventory(db, frame)
+    summary = scale_summary(catalog, frame.rows)
+    tiles = [summary[tile_id] for tile_id in sorted(summary)]
+    review = [item["tile"] for item in tiles if item["status"] == "review"]
+    qualified = [item["tile"] for item in tiles if item["status"] == "qualified"]
+    largest = max((item["max_deviation"] or 0 for item in tiles), default=0)
+    envelope = {"stream": stream, "revision": frame.revision,
+               "inventory_version": frame.inventory_version, "observed_at": frame.at,
+               "digest": frame.digest, "tile_count": len(tiles),
+               "max_scale_deviation": largest, "max_deviation": largest,
+               "review_tiles": review, "qualified_tiles": qualified,
+               "tiles": tiles}
+    if tile_filter is not None:
+        tile_id = fields.token(tile_filter, "tile")
+        if tile_id not in summary:
+            raise ServiceError(404, "tile_reading_unknown",
+                                f"No scale readings for tile {tile_id} in this frame")
+        item = summary[tile_id]
+        return {**envelope, "tile": tile_id, "declared_scale": item["declared"],
+                "max_deviation": item["max_deviation"] or 0,
+                "max_scale_deviation": item["max_deviation"] or 0,
+                "status": item["status"], "readings": item["readings"]}
+    return envelope
 
 
 def query(data):

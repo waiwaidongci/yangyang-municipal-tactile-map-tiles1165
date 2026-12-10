@@ -1,5 +1,5 @@
 """Connect measured operation evidence to incident reports and live decisions."""
-from . import diagnostics, dispatches, inventory, observations
+from . import diagnostics, dispatches, inventory, observations, spare_box
 from . import tile_layout as rules
 
 
@@ -8,6 +8,7 @@ def configure(db):
     observations.configure(db)
     diagnostics.configure(db)
     dispatches.configure(db)
+    spare_box.configure(db)
 
 
 def stage(db, data):
@@ -20,7 +21,26 @@ def record(db, data):
 
 
 def recommend(db, data):
-    return dispatches.compose(db, data, rules)
+    # Box-planning parameters ride along on the recommendation entry: the
+    # layout proposal is composed from the map criteria, and when spare-box
+    # constraints are present the same evidence revision yields a box plan.
+    box_parameter_names = {
+        "weight_limit", "weight_cap", "payload_limit", "max_payload", "load_limit",
+        "driver_weight", "driver_max_weight", "driver_limit", "willing_weight",
+        "carry_weight", "max_carry", "driver_kg",
+        "target_cheng", "desired_cheng", "confidence_cheng", "success_cheng",
+        "wanted_cheng", "required_cheng", "target_probability", "target_prob",
+        "required_probability", "success_target", "release_ranges", "ranges",
+        "warehouse_ranges", "release_forecast", "forecast", "scope",
+        "prefer", "selection_preference", "priority", "anchor", "boxes",
+    }
+    box_data = {key: value for key, value in data.items() if key in box_parameter_names}
+    layout_data = {key: value for key, value in data.items() if key not in box_parameter_names}
+    report = dispatches.compose(db, layout_data, rules)
+    if box_data:
+        box_data.setdefault("request_id", report["request_id"])
+        report["spare_box"] = spare_box.plan(db, box_data)
+    return report
 
 
 ACTIONS = {
@@ -42,6 +62,10 @@ ACTIONS = {
     "inspect-release": dispatches.receipt_detail,
     "list-releases": dispatches.release_history,
     **getattr(rules, "ACTIONS", {}),
+    **spare_box.ACTIONS,
 }
 
-REPLAY_ACTIONS = set()
+# The box custody actions carry their own durable identifiers (box number and
+# seal tag) and also honour the transport idempotency key.  Read-only actions
+# always re-evaluate current state.
+REPLAY_ACTIONS = set(spare_box.MUTATING_ACTIONS)
